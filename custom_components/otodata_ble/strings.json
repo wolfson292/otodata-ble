@@ -53,6 +53,125 @@
       },
       "binary_data": {
         "name": "Binary data"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "device_temperature": {
+        "name": "Monitor temperature"
+      },
+      "trouble_status": {
+        "name": "Sensor trouble"
+      },
+      "acquisition_mode": {
+        "name": "Sensor type"
+      },
+      "sensor_id": {
+        "name": "Sensor ID"
+      },
+      "tank_table": {
+        "name": "Tank table"
+      },
+      "report_index": {
+        "name": "Report index"
+      },
+      "value_type": {
+        "name": "Reading type"
+      },
+      "value_raw": {
+        "name": "Raw reading"
+      },
+      "extra_value_type": {
+        "name": "Extra reading type"
+      },
+      "extra_value_raw": {
+        "name": "Raw extra reading"
+      },
+      "raw_capacitance_pf": {
+        "name": "Raw capacitance"
+      },
+      "network_signal": {
+        "name": "Cell signal strength (status packet)"
+      },
+      "network_operator": {
+        "name": "Cellular network code"
+      },
+      "network_technology": {
+        "name": "Cellular technology code"
+      },
+      "network_error": {
+        "name": "Cellular error"
+      },
+      "registration_status": {
+        "name": "Cellular registration"
+      },
+      "network_last_attempt": {
+        "name": "Cellular last attempt"
+      },
+      "network_last_success": {
+        "name": "Cellular last success"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "hardware": {
+        "name": "Hardware"
+      },
+      "bootloader": {
+        "name": "Bootloader"
+      },
+      "family": {
+        "name": "Device family"
+      },
+      "model_id": {
+        "name": "Model ID"
+      },
+      "supported": {
+        "name": "Supported features"
+      },
+      "processor_type": {
+        "name": "Processor type"
+      },
+      "tx_power": {
+        "name": "Bluetooth transmit power"
+      },
+      "fetch_status": {
+        "name": "Fetch status"
+      },
+      "last_fetch": {
+        "name": "Last fetch attempt"
+      },
+      "last_fetch_reading": {
+        "name": "Last fetched reading"
+      },
+      "command_channel": {
+        "name": "Command channel"
+      },
+      "gatt_manufacturer": {
+        "name": "Manufacturer (GATT)"
+      },
+      "gatt_model": {
+        "name": "Model (GATT)"
+      },
+      "gatt_serial": {
+        "name": "Serial number (GATT)"
+      },
+      "gatt_hardware_revision": {
+        "name": "Hardware revision (GATT)"
+      },
+      "gatt_firmware_revision": {
+        "name": "Firmware revision (GATT)"
+      },
+      "gatt_software_revision": {
+        "name": "Software revision (GATT)"
+      },
+      "gatt_device_name": {
+        "name": "Device name (GATT)"
+      }
+    },
+    "button": {
+      "fetch_reading": {
+        "name": "Fetch reading"
       }
     }
   }

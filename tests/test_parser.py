@@ -11,7 +11,15 @@ from custom_components.otodata_ble.parser import (
     parse_payload,
 )
 
-from .samples import INFO, NAME_CELL, NAME_LEVEL, NAME_MODEL, STATUS, TELEMETRY, raw_with
+from .samples import (
+    INFO,
+    NAME_CELL,
+    NAME_LEVEL,
+    NAME_MODEL,
+    STATUS,
+    TELEMETRY,
+    raw_with,
+)
 
 
 def test_info_packet() -> None:
@@ -36,7 +44,7 @@ def test_telemetry_out_of_range_is_dropped() -> None:
     assert reading.level_precise is None
 
 
-def test_status_packet_is_kept_raw() -> None:
+def test_status_packet_keeps_payload() -> None:
     reading = OtodataReading()
     parse_payload(STATUS, reading)
     assert reading.packet_type == "OTOSTAT"
@@ -150,3 +158,96 @@ def test_captured_packets(raw_hex: str, expected: tuple[str | None, int | None])
     assert local_name_from_raw(raw) == name
     reading = parse_advertisement(parse_advertisement_data_raw(raw), raw, None)
     assert reading.serial == serial
+
+
+def test_info_fields_short_form() -> None:
+    """The TM6030 sends the short 9-byte info packet."""
+    reading = OtodataReading()
+    parse_payload(INFO, reading)
+    f = reading.fields
+    assert f["family"] == 13
+    assert f["hardware_code"] == 0x12
+    assert f["hardware_revision"] == 0x10
+    assert f["app_version"] == 1
+    assert f["app_build"] == 118
+    assert "model_id" not in f
+
+
+def test_info_fields_long_form() -> None:
+    data = (20152626).to_bytes(4, "little") + bytes([13, 0x12, 0x10, 2, 5, 0xFC, 1, 3]) + (
+        6030
+    ).to_bytes(2, "little") + bytes([0b0101, 4])
+    reading = OtodataReading()
+    parse_payload(b"OTO3281" + data, reading)
+    f = reading.fields
+    assert f["tx_power"] == -4
+    assert f["bootloader_version"] == 1
+    assert f["bootloader_build"] == 3
+    assert f["model_id"] == 6030
+    assert f["supported"] == "satellite, BLE only"
+    assert f["processor_type"] == 4
+
+
+def test_telemetry_fields() -> None:
+    reading = OtodataReading()
+    parse_payload(TELEMETRY, reading)
+    f = reading.fields
+    assert f["telemetry_type"] == 2
+    assert f["value_type"] == "percentage"
+    assert f["value_raw"] == 3264
+    assert f["trouble_status"] == "none"
+    assert f["battery_voltage"] == pytest.approx(7.232)
+    assert f["device_temperature"] == pytest.approx(2.0)
+    assert f["acquisition_mode"] == "digital hall"
+    assert f["sensor_id"] == 24
+    assert f["tank_table"] == "horizontal"
+    assert f["report_index"] == 0
+    assert f["extra_value_type"] == "unknown"
+
+
+def test_telemetry_three_byte_value_and_invalid() -> None:
+    reading = OtodataReading()
+    parse_payload(b"OTOTELE\x02\x00\xe3\x1a\x00" + bytes(11), reading)
+    assert reading.level_precise == pytest.approx(68.83)
+    reading = OtodataReading()
+    parse_payload(b"OTOTELE\x02\x00\xff\xff\xff" + bytes(11), reading)
+    assert reading.level_precise is None
+    assert reading.fields["value_raw"] == 0xFFFFFF
+
+
+def test_telemetry_non_percentage_is_not_a_level() -> None:
+    reading = OtodataReading()
+    parse_payload(b"OTOTELE\x02\x08\x10\x27\x00" + bytes(11), reading)
+    assert reading.level_precise is None
+    assert reading.fields["value_type"] == "pressure"
+    assert reading.fields["value_raw"] == 10000
+
+
+def test_telemetry_distance_type() -> None:
+    reading = OtodataReading()
+    parse_payload(b"OTOTELE\x01\x71\x54\x00\x00" + (1234).to_bytes(4, "little"), reading)
+    f = reading.fields
+    assert f["value_type"] == "distance"
+    assert f["value_raw"] == 1234
+    assert f["battery_voltage"] == pytest.approx(7.232)
+    assert reading.level_precise is None
+
+
+def test_status_fields() -> None:
+    reading = OtodataReading()
+    parse_payload(STATUS, reading)
+    f = reading.fields
+    assert f["network_code"] == 310410
+    assert (f["network_mcc"], f["network_mnc"]) == ("310", "410")  # AT&T
+    assert f["network_signal"] == -73
+    assert f["network_technology"] == 7
+    assert f["network_last_attempt"] == 1150
+    assert f["network_last_success"] == 1150
+    assert f["network_error"] == "none"
+    assert f["registration_status"] == "abort"
+
+
+def test_status_other_type_is_not_decoded() -> None:
+    reading = OtodataReading()
+    parse_payload(b"OTOSTAT\x02" + bytes(15), reading)
+    assert reading.fields == {"status_type": 2}

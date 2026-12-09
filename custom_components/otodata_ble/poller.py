@@ -14,9 +14,9 @@ run every half second.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import timedelta
-import logging
 
 from homeassistant.components.bluetooth import (
     BluetoothChange,
@@ -65,7 +65,7 @@ def async_start_raw_poller(
             if not raw or last_raw.get(scanner.source) == raw:
                 continue
             last_raw[scanner.source] = raw
-            coordinator._async_handle_bluetooth_event(  # noqa: SLF001
+            coordinator._async_handle_bluetooth_event(
                 info, BluetoothChange.ADVERTISEMENT
             )
 

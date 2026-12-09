@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.bluetooth.passive_update_processor import (
@@ -20,6 +22,9 @@ from .parser import (
     parse_advertisement,
 )
 
+if TYPE_CHECKING:
+    from .packetlog import PacketLog
+
 _LOGGER = logging.getLogger(__name__)
 
 PACKET_KEYS = {
@@ -29,8 +34,37 @@ PACKET_KEYS = {
 }
 OTHER_PACKET_KEY = "other_packet"
 
-
 KNOWN_STATUS_NAMES = {"unit sleeping"}
+
+# Decoded binary fields that become sensors (same key as the sensor)
+FIELD_SENSORS = (
+    # OTOTELE
+    "battery_voltage",
+    "device_temperature",
+    "trouble_status",
+    "acquisition_mode",
+    "sensor_id",
+    "tank_table",
+    "report_index",
+    "value_type",
+    "value_raw",
+    "extra_value_type",
+    "extra_value_raw",
+    "raw_capacitance_pf",
+    # OTOSTAT
+    "network_signal",
+    "network_technology",
+    "network_error",
+    "registration_status",
+    "network_last_attempt",
+    "network_last_success",
+    # OTO3281
+    "family",
+    "model_id",
+    "supported",
+    "processor_type",
+    "tx_power",
+)
 
 
 def binary_signature(service_info: BluetoothServiceInfoBleak) -> str:
@@ -58,45 +92,61 @@ def _key(key: str) -> PassiveBluetoothEntityKey:
 class OtodataDevice:
     """State kept across advertisements for one monitor."""
 
-    def __init__(self, address: str) -> None:
+    def __init__(self, address: str, packet_log: PacketLog | None = None) -> None:
         """Initialize."""
         self.address = address
         self.model: str | None = None
         self.serial: int | None = None
+        self.sw_version: str | None = None
+        self.hw_version: str | None = None
+        self.packet_log = packet_log
+        self.latest_fields: dict[str, dict[str, Any]] = {}
         self._seen_types: set[str] = set()
-        self._seen_raw: set[bytes] = set()
         self._binary_data: str | None = None
+        self._telemetry_waiters: list[asyncio.Future[OtodataReading]] = []
 
     def device_info(self) -> DeviceInfo:
         """Return the device info known so far."""
-        if self.model and self.serial is not None:
-            return DeviceInfo(
-                manufacturer=MANUFACTURER,
-                name=f"{MANUFACTURER} tank monitor",
-                model=self.model,
-                serial_number=str(self.serial),
-            )
+        info: dict[str, Any] = {
+            "manufacturer": MANUFACTURER,
+            "name": f"{MANUFACTURER} tank monitor",
+        }
         if self.model:
-            return DeviceInfo(
-                manufacturer=MANUFACTURER,
-                name=f"{MANUFACTURER} tank monitor",
-                model=self.model,
-            )
+            info["model"] = self.model
         if self.serial is not None:
-            return DeviceInfo(
-                manufacturer=MANUFACTURER,
-                name=f"{MANUFACTURER} tank monitor",
-                serial_number=str(self.serial),
-            )
-        return DeviceInfo(manufacturer=MANUFACTURER, name=f"{MANUFACTURER} tank monitor")
+            info["serial_number"] = str(self.serial)
+        if self.sw_version:
+            info["sw_version"] = self.sw_version
+        if self.hw_version:
+            info["hw_version"] = self.hw_version
+        return DeviceInfo(**info)
 
-    def update(
-        self, service_info: BluetoothServiceInfoBleak
-    ) -> PassiveBluetoothDataUpdate[float | int | str | None]:
-        """Decode an advertisement into a data update."""
+    def expect_telemetry(self) -> asyncio.Future[OtodataReading]:
+        """Return a future resolved by the next telemetry advertisement."""
+        future: asyncio.Future[OtodataReading] = asyncio.get_running_loop().create_future()
+        self._telemetry_waiters.append(future)
+        return future
+
+    def cancel_telemetry(self, future: asyncio.Future[OtodataReading]) -> None:
+        """Stop waiting for telemetry."""
+        if future in self._telemetry_waiters:
+            self._telemetry_waiters.remove(future)
+        future.cancel()
+
+    def build_update(self, values: dict[str, Any]) -> PassiveBluetoothDataUpdate[Any]:
+        """Return a data update for the given sensor values."""
         # Imported here so tests can patch the description table.
-        from .sensor import SENSOR_DESCRIPTIONS  # noqa: PLC0415
+        from .sensor import SENSOR_DESCRIPTIONS
 
+        values = {k: v for k, v in values.items() if k in SENSOR_DESCRIPTIONS}
+        return PassiveBluetoothDataUpdate(
+            devices={None: self.device_info()},
+            entity_descriptions={_key(key): SENSOR_DESCRIPTIONS[key] for key in values},
+            entity_data={_key(key): value for key, value in values.items()},
+        )
+
+    def update(self, service_info: BluetoothServiceInfoBleak) -> PassiveBluetoothDataUpdate[Any]:
+        """Decode an advertisement into a data update."""
         reading = parse_advertisement(
             service_info.manufacturer_data,
             getattr(service_info, "raw", None),
@@ -109,10 +159,17 @@ class OtodataDevice:
         serial = reading.serial if reading.serial is not None else reading.name_serial
         if serial is not None:
             self.serial = serial
+        fields = reading.fields
+        is_info = reading.packet_type == PACKET_INFO and "app_version" in fields
+        if is_info:
+            self.sw_version = f"{fields['app_version']}.{fields['app_build']}"
+            self.hw_version = (
+                f"{fields['hardware_code']:#04x} rev {fields['hardware_revision']:#04x}"
+            )
+        if reading.packet_type:
+            self.latest_fields[reading.packet_type] = dict(fields)
 
-        values: dict[str, float | int | str | None] = {
-            "rssi": service_info.rssi,
-        }
+        values: dict[str, Any] = {"rssi": service_info.rssi}
         if reading.level_name is not None:
             values["tank_level"] = reading.level_name
         if reading.level_precise is not None:
@@ -123,6 +180,19 @@ class OtodataDevice:
             values["carrier"] = reading.carrier
         if reading.name is not None:
             values["advertised_name"] = reading.name[:255]
+        for key in FIELD_SENSORS:
+            if key in fields:
+                values[key] = fields[key]
+        if "network_mcc" in fields:
+            values["network_operator"] = f"{fields['network_mcc']}-{fields['network_mnc']}"
+        if is_info:
+            values["firmware"] = f"app {fields['app_version']} build {fields['app_build']}"
+            values["hardware"] = self.hw_version
+            if "bootloader_version" in fields:
+                values["bootloader"] = (
+                    f"{fields['bootloader_version']} build {fields['bootloader_build']}"
+                )
+
         binary = binary_signature(service_info)
         if binary:
             values["binary_data"] = binary[:255]
@@ -140,27 +210,29 @@ class OtodataDevice:
             key = PACKET_KEYS.get(reading.packet_type, OTHER_PACKET_KEY)
             values[key] = reading.payload_hex[:255]
 
-        return PassiveBluetoothDataUpdate(
-            devices={None: self.device_info()},
-            entity_descriptions={
-                _key(key): SENSOR_DESCRIPTIONS[key] for key in values
-            },
-            entity_data={_key(key): value for key, value in values.items()},
-        )
+        if reading.packet_type == PACKET_TELEMETRY and self._telemetry_waiters:
+            waiters, self._telemetry_waiters = self._telemetry_waiters, []
+            for future in waiters:
+                if not future.done():
+                    future.set_result(reading)
+
+        return self.build_update(values)
 
     def _log(self, service_info: BluetoothServiceInfoBleak, reading: OtodataReading) -> None:
         if reading.packet_type and reading.packet_type not in self._seen_types:
             self._seen_types.add(reading.packet_type)
-            _LOGGER.info(
-                "%s: first %s packet: %s",
+            # The info packet is routine; anything else is worth noticing.
+            _LOGGER.log(
+                logging.INFO if reading.packet_type == PACKET_INFO else logging.WARNING,
+                "%s: first %s packet this run: %s decoded %s",
                 self.address,
                 reading.packet_type,
                 reading.payload_hex,
+                reading.fields,
             )
         raw = getattr(service_info, "raw", None)
-        # Each distinct packet once, so the format can be worked out from the log.
-        if raw and raw not in self._seen_raw and len(self._seen_raw) < 500:
-            self._seen_raw.add(raw)
+        # Each distinct packet in full, so unknown data can be worked out later.
+        if raw and (self.packet_log is None or self.packet_log.is_new(raw)):
             _LOGGER.info(
                 "%s: new packet via %s rssi=%s raw=%s",
                 self.address,
@@ -168,6 +240,16 @@ class OtodataDevice:
                 service_info.rssi,
                 raw.hex(),
             )
+            if self.packet_log is not None:
+                self.packet_log.async_write(
+                    "advertisement",
+                    source=service_info.source,
+                    rssi=service_info.rssi,
+                    raw=raw.hex(),
+                    packet_type=reading.packet_type,
+                    name=reading.name,
+                    fields=reading.fields or None,
+                )
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(
                 "%s rssi=%s source=%s name=%r payload=%s raw=%s",

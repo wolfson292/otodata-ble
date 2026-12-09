@@ -18,7 +18,15 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.otodata_ble.const import DOMAIN
 
-from .samples import INFO, NAME_CELL, NAME_LEVEL, NAME_MODEL, STATUS, TELEMETRY, raw_with
+from .samples import (
+    INFO,
+    NAME_CELL,
+    NAME_LEVEL,
+    NAME_MODEL,
+    STATUS,
+    TELEMETRY,
+    raw_with,
+)
 
 ADDRESS = "E8:14:F1:97:C2:71"
 PREFIX = "sensor.otodata_tank_monitor"
@@ -57,15 +65,6 @@ def _service_info(
 
 def _inject(hass: HomeAssistant, info: BluetoothServiceInfoBleak) -> None:
     async_get_advertisement_callback(hass)(info)
-
-
-@pytest.fixture
-async def entry(hass: HomeAssistant) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, title="Otodata", version=2)
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry
 
 
 async def test_sensors_from_rotating_advertisements(
