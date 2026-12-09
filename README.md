@@ -44,6 +44,31 @@ type:
 | `OTOTELE` | Tank level, u16 little-endian at bytes 9-10, hundredths of a percent |
 | `OTOSTAT` | Not decoded yet |
 
+### What a cellular TM6030 actually sends
+
+An hour of packets from a cellular TM6030 (firmware bytes `0d 12 10 01 76`)
+through an ESPHome proxy contained only:
+
+- `OTO3281` with the serial, the same every time
+- An iBeacon: UUID `a4552f9f-4317-4e99-8923-0d3c393c43c7`, major `ffff`,
+  minor `01ff`, the same every time
+- Scan responses (appearance `0x0200`) with the rotating names `level: 68 % horiz`,
+  `AT&T         R1|-75`, `TM6030 20152626` and `unit sleeping`
+
+No `OTOTELE` or `OTOSTAT` packets came through, and neither the level nor the
+cell signal appears in any binary field. On this unit the names are the only
+source for both. The precise level sensor is created only if an `OTOTELE`
+packet ever arrives, and the integration logs the first one it sees at INFO.
+
+### Why the integration polls
+
+Home Assistant only passes an advertisement on to integrations when the merged
+data for the device changes, and it keeps the longest name it has seen. This
+monitor repeats one info packet, and its 19-character cell name outlasts the
+17-character level name. So after setup, no level name ever reached the
+integration. Every half second the integration reads each scanner's last raw
+packet for the monitor (a dictionary lookup) and decodes any new one.
+
 Telemetry decoding follows the notes in
 [jterrace/ha-otodata-ble](https://github.com/jterrace/ha-otodata-ble/blob/main/docs/tech-info.md).
 

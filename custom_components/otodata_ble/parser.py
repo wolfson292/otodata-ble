@@ -86,6 +86,21 @@ def local_name_from_raw(raw: bytes | None) -> str | None:
     return name
 
 
+def parse_advertisement_data_raw(raw: bytes) -> dict[int, bytes]:
+    """Return the manufacturer data in raw advertisement bytes."""
+    result: dict[int, bytes] = {}
+    i = 0
+    while i < len(raw):
+        ad_len = raw[i]
+        if ad_len == 0 or i + 1 + ad_len > len(raw):
+            break
+        if raw[i + 1] == 0xFF and ad_len >= 3:
+            company = int.from_bytes(raw[i + 2 : i + 4], "little")
+            result[company] = raw[i + 4 : i + 1 + ad_len]
+        i += 1 + ad_len
+    return result
+
+
 def packet_type(payload: bytes) -> str | None:
     """Return the payload's 7 character packet type, or None."""
     head = payload[:PACKET_TYPE_LENGTH]

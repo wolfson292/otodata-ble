@@ -124,3 +124,29 @@ def test_raw_without_name_does_not_use_stale_name() -> None:
 def test_no_raw_falls_back_to_merged_name() -> None:
     reading = parse_advertisement({OTODATA_MANUFACTURER_ID: INFO}, None, NAME_CELL)
     assert reading.cell_signal == -75
+
+
+# Raw packets captured from a cellular TM6030 through an ESPHome proxy, 2026-12-08.
+CAPTURED = {
+    "02010613ffb1034f544f33323831328133010d12100176": (None, 20152626),
+    "031900020201060e09756e697420736c656570696e67": ("unit sleeping", None),
+    "031900020201061009544d36303330203230313532363236": ("TM6030 20152626", None),
+    "0319000202010612096c6576656c3a203638202520686f72697a": ("level: 68 % horiz", None),
+    "0319000202010614094154265420202020202020202052317c2d3735": ("AT&T         R1|-75", None),
+    "02010613ffb1034f544f33323831328133010d1210017612096c6576656c3a203638202520686f72697a": (
+        "level: 68 % horiz",
+        20152626,
+    ),
+    "0201061aff4c000215a4552f9f43174e9989230d3c393c43c7ffff01ffb0": (None, None),
+}
+
+
+@pytest.mark.parametrize(("raw_hex", "expected"), CAPTURED.items())
+def test_captured_packets(raw_hex: str, expected: tuple[str | None, int | None]) -> None:
+    from custom_components.otodata_ble.parser import parse_advertisement_data_raw
+
+    name, serial = expected
+    raw = bytes.fromhex(raw_hex)
+    assert local_name_from_raw(raw) == name
+    reading = parse_advertisement(parse_advertisement_data_raw(raw), raw, None)
+    assert reading.serial == serial
