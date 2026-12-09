@@ -50,6 +50,9 @@
       },
       "other_packet": {
         "name": "Other packet"
+      },
+      "binary_data": {
+        "name": "Binary data"
       }
     }
   }

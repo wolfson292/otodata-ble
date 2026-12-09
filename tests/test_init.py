@@ -101,6 +101,7 @@ async def test_sensors_from_rotating_advertisements(
     assert states[f"{PREFIX}_telemetry_packet"] == TELEMETRY.hex()
     assert states[f"{PREFIX}_status_packet"] == STATUS.hex()
     assert states[f"{PREFIX}_advertised_name"] == NAME_LEVEL
+    assert states[f"{PREFIX}_binary_data"] == f"m945:{STATUS.hex()}"
 
     level = hass.states.get(f"{PREFIX}_tank_level")
     assert level.attributes["unit_of_measurement"] == "%"
@@ -189,3 +190,28 @@ async def test_raw_poller_reads_packets_home_assistant_filters_out(
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
         await hass.async_block_till_done()
         assert float(hass.states.get(f"{PREFIX}_cell_signal_strength").state) == -81
+
+
+async def test_binary_data_change_is_logged(
+    hass: HomeAssistant, entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A new kind of data packet is recorded and logged as a warning."""
+    _inject(hass, _service_info(INFO, None))
+    await hass.async_block_till_done()
+    assert "binary data changed" not in caplog.text
+
+    _inject(hass, _service_info(TELEMETRY, None))
+    await hass.async_block_till_done()
+    assert "binary data changed" in caplog.text
+    assert hass.states.get(f"{PREFIX}_binary_data").state == f"m945:{TELEMETRY.hex()}"
+
+
+async def test_unrecognised_name_is_logged(
+    hass: HomeAssistant, entry: MockConfigEntry, caplog: pytest.LogCaptureFixture
+) -> None:
+    _inject(hass, _service_info(INFO, "unit sleeping"))
+    await hass.async_block_till_done()
+    assert "unrecognised name" not in caplog.text
+    _inject(hass, _service_info(INFO, "trbl:ACC (12.3)"))
+    await hass.async_block_till_done()
+    assert "unrecognised name 'trbl:ACC (12.3)'" in caplog.text

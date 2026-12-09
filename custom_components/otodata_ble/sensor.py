@@ -68,6 +68,7 @@ SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
     "advertised_name": _packet("advertised_name"),
+    "binary_data": _packet("binary_data"),
     "info_packet": _packet("info_packet"),
     "telemetry_packet": _packet("telemetry_packet"),
     "status_packet": _packet("status_packet"),

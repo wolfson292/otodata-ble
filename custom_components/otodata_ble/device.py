@@ -30,6 +30,27 @@ PACKET_KEYS = {
 OTHER_PACKET_KEY = "other_packet"
 
 
+KNOWN_STATUS_NAMES = {"unit sleeping"}
+
+
+def binary_signature(service_info: BluetoothServiceInfoBleak) -> str:
+    """Return every binary field the monitor advertises, as stable text.
+
+    Built from Home Assistant's merged view, so it holds the latest value of each
+    field and only changes when the monitor sends something new.
+    """
+    parts = [
+        f"m{company}:{data.hex()}"
+        for company, data in sorted(service_info.manufacturer_data.items())
+    ]
+    parts += [
+        f"s{uuid[4:8] if uuid.endswith('-0000-1000-8000-00805f9b34fb') else uuid}:{data.hex()}"
+        for uuid, data in sorted(service_info.service_data.items())
+    ]
+    parts += [f"u{uuid}" for uuid in sorted(service_info.service_uuids)]
+    return " ".join(parts)
+
+
 def _key(key: str) -> PassiveBluetoothEntityKey:
     return PassiveBluetoothEntityKey(key, None)
 
@@ -44,6 +65,7 @@ class OtodataDevice:
         self.serial: int | None = None
         self._seen_types: set[str] = set()
         self._seen_raw: set[bytes] = set()
+        self._binary_data: str | None = None
 
     def device_info(self) -> DeviceInfo:
         """Return the device info known so far."""
@@ -90,6 +112,19 @@ class OtodataDevice:
             values["carrier"] = reading.carrier
         if reading.name is not None:
             values["advertised_name"] = reading.name[:255]
+        binary = binary_signature(service_info)
+        if binary:
+            values["binary_data"] = binary[:255]
+            if self._binary_data is not None and binary != self._binary_data:
+                _LOGGER.warning(
+                    "%s: advertised binary data changed from %s to %s",
+                    self.address,
+                    self._binary_data,
+                    binary,
+                )
+            self._binary_data = binary
+        if reading.status_text is not None and reading.status_text not in KNOWN_STATUS_NAMES:
+            _LOGGER.warning("%s: unrecognised name %r", self.address, reading.status_text)
         if reading.packet_type is not None and reading.payload_hex is not None:
             key = PACKET_KEYS.get(reading.packet_type, OTHER_PACKET_KEY)
             values[key] = reading.payload_hex[:255]
