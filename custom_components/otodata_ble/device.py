@@ -69,15 +69,26 @@ class OtodataDevice:
 
     def device_info(self) -> DeviceInfo:
         """Return the device info known so far."""
-        info = DeviceInfo(
-            manufacturer=MANUFACTURER,
-            name=f"{MANUFACTURER} tank monitor",
-        )
+        if self.model and self.serial is not None:
+            return DeviceInfo(
+                manufacturer=MANUFACTURER,
+                name=f"{MANUFACTURER} tank monitor",
+                model=self.model,
+                serial_number=str(self.serial),
+            )
         if self.model:
-            info["model"] = self.model
+            return DeviceInfo(
+                manufacturer=MANUFACTURER,
+                name=f"{MANUFACTURER} tank monitor",
+                model=self.model,
+            )
         if self.serial is not None:
-            info["serial_number"] = str(self.serial)
-        return info
+            return DeviceInfo(
+                manufacturer=MANUFACTURER,
+                name=f"{MANUFACTURER} tank monitor",
+                serial_number=str(self.serial),
+            )
+        return DeviceInfo(manufacturer=MANUFACTURER, name=f"{MANUFACTURER} tank monitor")
 
     def update(
         self, service_info: BluetoothServiceInfoBleak
