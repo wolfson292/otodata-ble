@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity, ButtonEntityDescription
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OtodataConfigEntry
@@ -34,7 +34,7 @@ class OtodataFetchButton(ButtonEntity):
         address = device.address
         self._attr_unique_id = f"{address}-fetch_reading"
         # Same name as the sensors' device, so the entity ID is stable.
-        self._attr_device_info = device.device_info() | DeviceInfo(
+        self._attr_device_info = device.device_info(
             connections={(CONNECTION_BLUETOOTH, address)}
         )
 

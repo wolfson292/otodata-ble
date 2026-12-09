@@ -105,8 +105,8 @@ class OtodataDevice:
         self._binary_data: str | None = None
         self._telemetry_waiters: list[asyncio.Future[OtodataReading]] = []
 
-    def device_info(self) -> DeviceInfo:
-        """Return the device info known so far."""
+    def device_info(self, **extra: Any) -> DeviceInfo:
+        """Return the device info known so far, plus any extra fields."""
         info: dict[str, Any] = {
             "manufacturer": MANUFACTURER,
             "name": f"{MANUFACTURER} tank monitor",
@@ -119,6 +119,8 @@ class OtodataDevice:
             info["sw_version"] = self.sw_version
         if self.hw_version:
             info["hw_version"] = self.hw_version
+        info.update(extra)
+        # One call: DeviceInfo is a TypedDict before HA 2026.11 and a dataclass after.
         return DeviceInfo(**info)
 
     def expect_telemetry(self) -> asyncio.Future[OtodataReading]:
