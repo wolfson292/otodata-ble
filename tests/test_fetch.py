@@ -50,7 +50,9 @@ DFU_CTRL = "7f310104-ca6a-455d-9522-2c9a43481b5d"
 
 
 class FakeClient:
-    def __init__(self, *, uart: bool = True) -> None:
+    def __init__(self, *, uart: bool = True, drop_after_reads: int | None = None) -> None:
+        self.is_connected = True
+        self.drop_after_reads = drop_after_reads
         services = [
             FakeService(
                 DIS,
@@ -82,6 +84,12 @@ class FakeClient:
         self.disconnected = False
 
     async def read_gatt_char(self, char: FakeChar) -> bytearray:
+        if not self.is_connected:
+            raise BleakError("not connected")
+        if self.drop_after_reads is not None and len(self.reads) >= self.drop_after_reads:
+            # Like the real monitor at -98 dBm: the link times out mid-read.
+            self.is_connected = False
+            raise BleakError("Insufficient authorization (8)")
         self.reads.append(char.uuid)
         return bytearray(self.values[char.uuid])
 
@@ -98,6 +106,7 @@ class FakeClient:
 
     async def disconnect(self) -> None:
         self.disconnected = True
+        self.is_connected = False
 
 
 @pytest.fixture
@@ -110,6 +119,8 @@ def _patches(client: FakeClient | Exception | None, connectable: bool = True):
     async def _connect(*_args: Any, **_kwargs: Any) -> FakeClient:
         if isinstance(client, Exception):
             raise client
+        if client is not None:
+            client.is_connected = True
         return client
 
     return (
@@ -146,6 +157,8 @@ async def test_button_fetch_success(
         await _press(hass)
         assert client.writes == [(fetch_module.OTODATA_UART_RX, b"@read\r\n", True)]
         assert client.disconnected
+        # The app's read order: firmware (2a26) before model (2a24)
+        assert client.reads == [FIRMWARE, MODEL]
         # DFU service is never touched
         assert DFU_CTRL not in client.reads
         assert DFU_CTRL not in client.notify
@@ -203,7 +216,46 @@ async def test_fetch_no_command_channel(
         await _press(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert client.writes == []
-    assert "no command characteristic" in hass.states.get(f"{PREFIX}_fetch_status").state
+    state = hass.states.get(f"{PREFIX}_fetch_status").state
+    assert "no command characteristic" in state
+    assert "daily fetch disabled" in state
+    assert entry.runtime_data.fetcher.command_channel == "none"
+
+
+async def test_daily_fetch_skipped_without_command_channel(
+    hass: HomeAssistant, entry: MockConfigEntry, fast: None
+) -> None:
+    client = FakeClient(uart=False)
+    p1, p2 = _patches(client)
+    with p1, p2:
+        await _press(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        fetcher = entry.runtime_data.fetcher
+        connects = len(client.reads)
+        fetcher.last_attempt = dt_util.utcnow() - timedelta(days=2)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(hours=3))
+        await hass.async_block_till_done(wait_background_tasks=True)
+        # No new connection; the button still works.
+        assert len(client.reads) == connects
+        assert fetcher.async_request("button")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert len(client.reads) == connects * 2
+
+
+async def test_link_lost_during_reads(
+    hass: HomeAssistant, entry: MockConfigEntry, fast: None
+) -> None:
+    client = FakeClient(uart=False, drop_after_reads=1)
+    p1, p2 = _patches(client)
+    with p1, p2:
+        await _press(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert client.reads == [FIRMWARE]
+    state = hass.states.get(f"{PREFIX}_fetch_status").state
+    assert "connection lost after 1 of 2 reads" in state
+    session = entry.runtime_data.fetcher.last_session
+    assert session["link_lost"] is True
+    assert session["reads"] == "1/2"
 
 
 async def test_fetch_times_out_without_telemetry(

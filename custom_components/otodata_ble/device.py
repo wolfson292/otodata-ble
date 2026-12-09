@@ -15,11 +15,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import MANUFACTURER
 from .parser import (
+    OTODATA_MANUFACTURER_ID,
     PACKET_INFO,
     PACKET_STATUS,
     PACKET_TELEMETRY,
     OtodataReading,
+    packet_type,
     parse_advertisement,
+    parse_advertisement_data_raw,
 )
 
 if TYPE_CHECKING:
@@ -243,14 +246,17 @@ class OtodataDevice:
                 raw.hex(),
             )
             if self.packet_log is not None:
+                # Describe this packet only, not Home Assistant's merged view.
+                payload = parse_advertisement_data_raw(raw).get(OTODATA_MANUFACTURER_ID)
+                own_type = packet_type(payload) if payload else None
                 self.packet_log.async_write(
                     "advertisement",
                     source=service_info.source,
                     rssi=service_info.rssi,
                     raw=raw.hex(),
-                    packet_type=reading.packet_type,
+                    packet_type=own_type,
                     name=reading.name,
-                    fields=reading.fields or None,
+                    fields=reading.fields if own_type else None,
                 )
         if _LOGGER.isEnabledFor(logging.DEBUG):
             _LOGGER.debug(

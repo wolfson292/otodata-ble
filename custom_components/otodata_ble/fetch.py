@@ -72,6 +72,16 @@ DEVICE_INFORMATION = {
     "00002a00-0000-1000-8000-00805f9b34fb": "gatt_device_name",
 }
 
+# Read first, in the order the Nee-Vo Tech app reads them after connecting.
+APP_READ_ORDER = (
+    "00002a25-0000-1000-8000-00805f9b34fb",
+    "00002a26-0000-1000-8000-00805f9b34fb",
+    "00002a24-0000-1000-8000-00805f9b34fb",
+    "00002a27-0000-1000-8000-00805f9b34fb",
+)
+
+NO_CHANNEL = "none"
+
 FETCH_INTERVAL = timedelta(hours=24)
 CHECK_INTERVAL = timedelta(hours=1)
 FIRST_CHECK_DELAY = 600  # seconds after setup
@@ -98,8 +108,11 @@ class SessionResult:
     services: list[dict[str, Any]] = field(default_factory=list)
     values: dict[str, str] = field(default_factory=dict)
     notifications: list[str] = field(default_factory=list)
-    command_channel: str = "none"
+    command_channel: str = NO_CHANNEL
     command_sent: bool = False
+    reads_done: int = 0
+    reads_planned: int = 0
+    link_lost: bool = False
 
 
 class OtodataFetcher:
@@ -125,6 +138,8 @@ class OtodataFetcher:
         )
         self.last_attempt: datetime | None = None
         self.last_session: dict[str, Any] | None = None
+        # Command channel found on the last connection, None if never connected
+        self.command_channel: str | None = None
 
     @property
     def running(self) -> bool:
@@ -134,9 +149,18 @@ class OtodataFetcher:
     async def async_load(self) -> None:
         """Restore the time of the last attempt."""
         data = await self._store.async_load() or {}
+        self.command_channel = data.get("command_channel")
         if (stamp := data.get("last_attempt")) and (when := dt_util.parse_datetime(stamp)):
             self.last_attempt = when
             self._push({"last_fetch": when})
+
+    async def _save(self) -> None:
+        data: dict[str, str] = {}
+        if self.last_attempt:
+            data["last_attempt"] = self.last_attempt.isoformat()
+        if self.command_channel:
+            data["command_channel"] = self.command_channel
+        await self._store.async_save(data)
 
     @callback
     def async_start_schedule(self) -> CALLBACK_TYPE:
@@ -147,6 +171,11 @@ class OtodataFetcher:
             if self.running:
                 return
             if self.last_attempt and dt_util.utcnow() - self.last_attempt < FETCH_INTERVAL:
+                return
+            if self.command_channel == NO_CHANNEL:
+                # Connecting cannot get a reading from this monitor; don't wake it
+                # daily for nothing. The button still works.
+                _LOGGER.debug("%s: daily fetch skipped, no command channel", self._device.address)
                 return
             self.async_request("daily schedule")
 
@@ -188,7 +217,7 @@ class OtodataFetcher:
         address = self._device.address
         started = dt_util.utcnow()
         self.last_attempt = started
-        await self._store.async_save({"last_attempt": started.isoformat()})
+        await self._save()
         self._log.async_write("fetch_start", reason=reason)
         self._status(f"connecting ({reason})", last_fetch=started)
 
@@ -229,12 +258,26 @@ class OtodataFetcher:
             "services": session.services,
             "notifications": session.notifications,
             "command_channel": session.command_channel,
+            "reads": f"{session.reads_done}/{session.reads_planned}",
+            "link_lost": session.link_lost,
         }
+        self.command_channel = session.command_channel
+        await self._save()
         self._push({**session.values, "command_channel": session.command_channel})
-        if session.command_channel == "none":
+        lost = (
+            f"; connection lost after {session.reads_done} of {session.reads_planned} reads"
+            if session.link_lost
+            else ""
+        )
+        if session.command_channel == NO_CHANNEL:
             self._device.cancel_telemetry(waiter)
-            self._log.async_write("fetch_end", result="no command characteristic")
-            self._status("connected, but the monitor has no command characteristic")
+            self._log.async_write(
+                "fetch_end", result="no command characteristic", link_lost=session.link_lost
+            )
+            self._status(
+                "connected, but the monitor has no command characteristic, "
+                f"so it cannot be asked for a reading; daily fetch disabled{lost}"
+            )
             return
         if not session.command_sent:
             self._device.cancel_telemetry(waiter)
@@ -242,7 +285,7 @@ class OtodataFetcher:
             self._status(f"failed: could not write the read command ({session.command_channel})")
             return
 
-        self._status("command sent, waiting for the telemetry advertisement")
+        self._status(f"command sent, waiting for the telemetry advertisement{lost}")
         try:
             async with asyncio.timeout(TELEMETRY_WAIT):
                 reading = await waiter
@@ -259,10 +302,17 @@ class OtodataFetcher:
         self._status("ok", last_fetch_reading=dt_util.utcnow())
 
     async def _session(self, client: BleakClient) -> SessionResult:
-        """Read and record the GATT profile, then send the read command."""
+        """Record the GATT profile, send the read command, read everything readable.
+
+        The service list is complete before anything else happens, so the command
+        channel is known even if the weak link drops part way through.
+        """
         address = self._device.address
         result = SessionResult()
         chars: dict[str, BleakGATTCharacteristic] = {}
+        infos: dict[int, dict[str, Any]] = {}
+        service_of: dict[int, str] = {}
+        readable: list[BleakGATTCharacteristic] = []
         notify: list[BleakGATTCharacteristic] = []
 
         for service in client.services:
@@ -283,35 +333,33 @@ class OtodataFetcher:
                     "properties": list(char.properties),
                     "descriptors": [d.uuid for d in char.descriptors],
                 }
+                infos[char.handle] = info
+                service_of[char.handle] = service_uuid
                 if not dfu:
                     chars.setdefault(uuid, char)
                     if "read" in char.properties:
-                        try:
-                            value = bytes(await client.read_gatt_char(char))
-                        except (BleakError, TimeoutError) as err:
-                            info["error"] = str(err)
-                        else:
-                            text = _text(value)
-                            info["value"] = value.hex()
-                            info["text"] = text
-                            self._log.async_write(
-                                "gatt_read", service=service_uuid, uuid=uuid, value=value.hex(), text=text
-                            )
-                            if uuid in DEVICE_INFORMATION and text:
-                                result.values[DEVICE_INFORMATION[uuid]] = text[:255]
+                        readable.append(char)
                     if "notify" in char.properties or "indicate" in char.properties:
                         notify.append(char)
                 entry["characteristics"].append(info)
             result.services.append(entry)
 
-        self._log.async_write("gatt_profile", services=result.services)
-        _LOGGER.info("%s: GATT profile: %s", address, result.services)
+        if OTODATA_UART_RX in chars:
+            result.command_channel = "Otodata UART"
+        elif NORDIC_UART_RX in chars:
+            result.command_channel = "Nordic UART"
         if any(s["uuid"] == DTA_SERVICE for s in result.services):
             _LOGGER.warning(
                 "%s: the monitor has Otodata's encrypted record service (DTA); "
                 "its records are not decoded yet, but the profile is in the packet log",
                 address,
             )
+
+        def _connected() -> bool:
+            if client.is_connected:
+                return True
+            result.link_lost = True
+            return False
 
         def _on_notify(char: BleakGATTCharacteristic, data: bytearray) -> None:
             value = bytes(data)
@@ -322,6 +370,8 @@ class OtodataFetcher:
 
         subscribed: list[BleakGATTCharacteristic] = []
         for char in notify:
+            if not _connected():
+                break
             try:
                 await client.start_notify(char, _on_notify)
             except (BleakError, TimeoutError) as err:
@@ -330,18 +380,19 @@ class OtodataFetcher:
                 subscribed.append(char)
 
         targets: list[BleakGATTCharacteristic] = []
-        if OTODATA_UART_RX in chars:
-            result.command_channel = "Otodata UART"
+        if result.command_channel == "Otodata UART":
             targets.append(chars[OTODATA_UART_RX])
-        elif NORDIC_UART_RX in chars:
-            result.command_channel = "Nordic UART"
+        elif result.command_channel == "Nordic UART":
             targets.append(chars[NORDIC_UART_RX])
             # The app also writes the command to the Nordic TX characteristic.
             tx = chars.get(NORDIC_UART_TX)
             if tx is not None and ({"write", "write-without-response"} & set(tx.properties)):
                 targets.append(tx)
 
+        listen_until = asyncio.get_running_loop().time() + LISTEN_SECONDS
         for char in targets:
+            if not _connected():
+                break
             response = "write" in char.properties
             try:
                 await client.write_gatt_char(char, READ_COMMAND, response=response)
@@ -354,9 +405,55 @@ class OtodataFetcher:
                     "gatt_write", uuid=char.uuid.lower(), value=READ_COMMAND.hex(), response=response
                 )
 
-        if targets:
-            await asyncio.sleep(LISTEN_SECONDS)
+        # The app's Device Information reads first, then everything else.
+        rank = {uuid: i for i, uuid in enumerate(APP_READ_ORDER)}
+        readable.sort(key=lambda c: rank.get(c.uuid.lower(), len(rank)))
+        result.reads_planned = len(readable)
+        for char in readable:
+            if not _connected():
+                break
+            uuid = char.uuid.lower()
+            info = infos[char.handle]
+            try:
+                value = bytes(await client.read_gatt_char(char))
+            except (BleakError, TimeoutError) as err:
+                info["error"] = str(err)
+                if not _connected():
+                    info["error"] = f"connection lost ({err})"
+                    break
+                continue
+            result.reads_done += 1
+            text = _text(value)
+            info["value"] = value.hex()
+            info["text"] = text
+            self._log.async_write(
+                "gatt_read", service=service_of[char.handle], uuid=uuid, value=value.hex(), text=text
+            )
+            if uuid in DEVICE_INFORMATION and text:
+                result.values[DEVICE_INFORMATION[uuid]] = text[:255]
+
+        self._log.async_write(
+            "gatt_profile",
+            services=result.services,
+            reads=f"{result.reads_done}/{result.reads_planned}",
+            link_lost=result.link_lost,
+        )
+        _LOGGER.info(
+            "%s: GATT profile (%s of %s reads%s): %s",
+            address,
+            result.reads_done,
+            result.reads_planned,
+            ", connection lost" if result.link_lost else "",
+            result.services,
+        )
+
+        if result.command_sent and _connected():
+            remaining = listen_until - asyncio.get_running_loop().time()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
         for char in subscribed:
+            if not client.is_connected:
+                break
             try:
                 await client.stop_notify(char)
             except (BleakError, TimeoutError):
