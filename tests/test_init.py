@@ -140,3 +140,52 @@ async def test_user_flow_no_devices(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
+
+
+class _FakeScanner:
+    def __init__(self) -> None:
+        self.source = "pool-antenna"
+        self._previous_service_info: dict[str, BluetoothServiceInfoBleak] = {}
+
+
+class _FakeScannerDevice:
+    def __init__(self, scanner: _FakeScanner) -> None:
+        self.scanner = scanner
+
+
+async def test_raw_poller_reads_packets_home_assistant_filters_out(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """The level name never changes the merged data, so only the poller sees it."""
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    scanner = _FakeScanner()
+    with patch(
+        "custom_components.otodata_ble.poller.async_scanner_devices_by_address",
+        return_value=[_FakeScannerDevice(scanner)],
+    ):
+        # Merged name stuck on the longer cell name; this packet is the level name.
+        scanner._previous_service_info[ADDRESS] = _service_info(
+            INFO, NAME_LEVEL, merged_name=NAME_CELL
+        )
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+        assert float(hass.states.get(f"{PREFIX}_tank_level").state) == 68
+
+        scanner._previous_service_info[ADDRESS] = _service_info(
+            INFO, "level: 67 % horiz", merged_name=NAME_CELL
+        )
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await hass.async_block_till_done()
+        assert float(hass.states.get(f"{PREFIX}_tank_level").state) == 67
+
+        scanner._previous_service_info[ADDRESS] = _service_info(
+            INFO, "AT&T         R1|-81", merged_name="AT&T         R1|-81"
+        )
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+        await hass.async_block_till_done()
+        assert float(hass.states.get(f"{PREFIX}_cell_signal_strength").state) == -81

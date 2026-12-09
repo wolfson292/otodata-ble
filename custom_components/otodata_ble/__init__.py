@@ -13,6 +13,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from .device import OtodataDevice
+from .poller import async_start_raw_poller
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
 
@@ -39,6 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: OtodataConfigEntry) -> b
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Start only after the platforms have subscribed.
     entry.async_on_unload(coordinator.async_start())
+    entry.async_on_unload(async_start_raw_poller(hass, coordinator, address))
     return True
 
 

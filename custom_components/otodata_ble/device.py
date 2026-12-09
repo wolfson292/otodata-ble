@@ -43,6 +43,7 @@ class OtodataDevice:
         self.model: str | None = None
         self.serial: int | None = None
         self._seen_types: set[str] = set()
+        self._seen_raw: set[bytes] = set()
 
     def device_info(self) -> DeviceInfo:
         """Return the device info known so far."""
@@ -110,8 +111,18 @@ class OtodataDevice:
                 reading.packet_type,
                 reading.payload_hex,
             )
+        raw = getattr(service_info, "raw", None)
+        # Each distinct packet once, so the format can be worked out from the log.
+        if raw and raw not in self._seen_raw and len(self._seen_raw) < 500:
+            self._seen_raw.add(raw)
+            _LOGGER.info(
+                "%s: new packet via %s rssi=%s raw=%s",
+                self.address,
+                service_info.source,
+                service_info.rssi,
+                raw.hex(),
+            )
         if _LOGGER.isEnabledFor(logging.DEBUG):
-            raw = getattr(service_info, "raw", None)
             _LOGGER.debug(
                 "%s rssi=%s source=%s name=%r payload=%s raw=%s",
                 self.address,
