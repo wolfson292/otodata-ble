@@ -1,21 +1,56 @@
 {
   "config": {
-    "flow_title": "[%key:component::bluetooth::config::flow_title%]",
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "description": "[%key:component::bluetooth::config::step::user::description%]",
+        "description": "Choose a monitor to set up",
         "data": {
-          "address": "[%key:component::bluetooth::config::step::user::data::address%]"
+          "address": "Device"
         }
       },
       "bluetooth_confirm": {
-        "description": "[%key:component::bluetooth::config::step::bluetooth_confirm::description%]"
+        "description": "Set up {name}?"
       }
     },
     "abort": {
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]",
-      "already_in_progress": "[%key:common::config_flow::abort::already_in_progress%]",
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "no_devices_found": "No Otodata monitors have been heard yet. They can take a few minutes to show up.",
+      "not_supported": "This device is not an Otodata monitor.",
+      "already_in_progress": "Setup is already in progress for this monitor.",
+      "already_configured": "This monitor is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "tank_level": {
+        "name": "Tank level"
+      },
+      "tank_level_precise": {
+        "name": "Tank level (precise)"
+      },
+      "cell_signal": {
+        "name": "Cell signal strength"
+      },
+      "rssi": {
+        "name": "Bluetooth signal strength"
+      },
+      "carrier": {
+        "name": "Cellular carrier"
+      },
+      "advertised_name": {
+        "name": "Advertised name"
+      },
+      "info_packet": {
+        "name": "Info packet"
+      },
+      "telemetry_packet": {
+        "name": "Telemetry packet"
+      },
+      "status_packet": {
+        "name": "Status packet"
+      },
+      "other_packet": {
+        "name": "Other packet"
+      }
     }
   }
 }

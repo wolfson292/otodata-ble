@@ -1,16 +1,19 @@
 {
   "domain": "otodata_ble",
-  "name": "Otodata Bluetooth",
-  "config_flow": true,
-  "documentation": "https://www.home-assistant.io/integrations/otodata_ble",
+  "name": "Otodata BLE",
   "bluetooth": [
     {
+      "connectable": false,
       "manufacturer_id": 945,
-      "connectable": false
+      "manufacturer_data_start": [79, 84, 79]
     }
   ],
-  "version": "1.0",
-  "dependencies": ["bluetooth"],
   "codeowners": ["@wolfson292"],
-  "iot_class": "local_push"
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/wolfson292/otodata-ble",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/wolfson292/otodata-ble/issues",
+  "version": "2.0.0"
 }
