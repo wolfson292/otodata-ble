@@ -1,7 +1,5 @@
 {
-  "name": "otodata_ble",
-  "domains": ["scale"],
-  "iot_class": "Local Push",
-  "render_readme": true,
-  "homeassistant": "2024.6.0"
+  "name": "Otodata BLE",
+  "homeassistant": "2026.6.0",
+  "render_readme": true
 }

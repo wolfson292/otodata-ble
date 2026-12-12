@@ -1,16 +1,9 @@
-"""Support for otodata ble sensors."""
+"""Sensors for Otodata tank monitors."""
+
 from __future__ import annotations
 
-from typing import Optional, Union
-
-from .otodata_ble import DeviceClass, DeviceKey, SensorUpdate, Units
-
-from homeassistant import config_entries
 from homeassistant.components.bluetooth.passive_update_processor import (
     PassiveBluetoothDataProcessor,
-    PassiveBluetoothDataUpdate,
-    PassiveBluetoothEntityKey,
-    PassiveBluetoothProcessorCoordinator,
     PassiveBluetoothProcessorEntity,
 )
 from homeassistant.components.sensor import (
@@ -22,117 +15,198 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
+    UnitOfElectricPotential,
     UnitOfTemperature,
-    UnitOfMass,
+    UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.sensor import sensor_device_info_to_hass_device_info
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
+from . import OtodataConfigEntry
 
-SENSOR_DESCRIPTIONS = {
-    (DeviceClass.MASS, Units.MASS_KILOGRAMS): SensorEntityDescription(
-        key=f"{DeviceClass.MASS}_{Units.MASS_KILOGRAMS}",
-        device_class=SensorDeviceClass.WEIGHT,
-        native_unit_of_measurement=UnitOfMass.KILOGRAMS,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    (DeviceClass.TEMPERATURE, Units.TEMP_CELSIUS): SensorEntityDescription(
-        key=f"{DeviceClass.TEMPERATURE}_{Units.TEMP_CELSIUS}",
-        device_class=SensorDeviceClass.TEMPERATURE,
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    (DeviceClass.HUMIDITY, Units.PERCENTAGE): SensorEntityDescription(
-        key=f"{DeviceClass.HUMIDITY}_{Units.PERCENTAGE}",
-        device_class=SensorDeviceClass.HUMIDITY,
+
+def _packet(key: str, *, enabled: bool = True) -> SensorEntityDescription:
+    """A diagnostic text or number with no unit."""
+    return SensorEntityDescription(
+        key=key,
+        translation_key=key,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=enabled,
+    )
+
+
+SENSOR_DESCRIPTIONS: dict[str, SensorEntityDescription] = {
+    "tank_level": SensorEntityDescription(
+        key="tank_level",
+        translation_key="tank_level",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
     ),
-    (DeviceClass.BATTERY, Units.PERCENTAGE): SensorEntityDescription(
-        key=f"{DeviceClass.BATTERY}_{Units.PERCENTAGE}",
-        device_class=SensorDeviceClass.BATTERY,
+    "tank_level_precise": SensorEntityDescription(
+        key="tank_level_precise",
+        translation_key="tank_level_precise",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
     ),
-    (
-        DeviceClass.SIGNAL_STRENGTH,
-        Units.SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
-    ): SensorEntityDescription(
-        key=f"{DeviceClass.SIGNAL_STRENGTH}_{Units.SIGNAL_STRENGTH_DECIBELS_MILLIWATT}",
+    "cell_signal": SensorEntityDescription(
+        key="cell_signal",
+        translation_key="cell_signal",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
         native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_registry_enabled_default=False,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    "rssi": SensorEntityDescription(
+        key="rssi",
+        translation_key="rssi",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "carrier": SensorEntityDescription(
+        key="carrier",
+        translation_key="carrier",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "advertised_name": _packet("advertised_name"),
+    "binary_data": _packet("binary_data"),
+    "info_packet": _packet("info_packet"),
+    "telemetry_packet": _packet("telemetry_packet"),
+    "status_packet": _packet("status_packet"),
+    "other_packet": _packet("other_packet"),
+    # Telemetry packet (OTOTELE)
+    "battery_voltage": SensorEntityDescription(
+        key="battery_voltage",
+        translation_key="battery_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "device_temperature": SensorEntityDescription(
+        key="device_temperature",
+        translation_key="device_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "trouble_status": _packet("trouble_status"),
+    "acquisition_mode": _packet("acquisition_mode"),
+    "sensor_id": _packet("sensor_id"),
+    "tank_table": _packet("tank_table"),
+    "report_index": _packet("report_index"),
+    "value_type": _packet("value_type"),
+    "value_raw": _packet("value_raw"),
+    "extra_value_type": _packet("extra_value_type"),
+    "extra_value_raw": _packet("extra_value_raw"),
+    "raw_capacitance_pf": SensorEntityDescription(
+        key="raw_capacitance_pf",
+        translation_key="raw_capacitance_pf",
+        native_unit_of_measurement="pF",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # Network status packet (OTOSTAT)
+    "network_signal": SensorEntityDescription(
+        key="network_signal",
+        translation_key="network_signal",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "network_operator": _packet("network_operator"),
+    "network_technology": _packet("network_technology"),
+    "network_error": _packet("network_error"),
+    "registration_status": _packet("registration_status"),
+    "network_last_attempt": SensorEntityDescription(
+        key="network_last_attempt",
+        translation_key="network_last_attempt",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "network_last_success": SensorEntityDescription(
+        key="network_last_success",
+        translation_key="network_last_success",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # Info packet (OTO3281)
+    "firmware": _packet("firmware"),
+    "hardware": _packet("hardware"),
+    "bootloader": _packet("bootloader"),
+    "family": _packet("family"),
+    "model_id": _packet("model_id"),
+    "supported": _packet("supported"),
+    "processor_type": _packet("processor_type"),
+    "tx_power": SensorEntityDescription(
+        key="tx_power",
+        translation_key="tx_power",
+        device_class=SensorDeviceClass.SIGNAL_STRENGTH,
+        native_unit_of_measurement=SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # Found over a Bluetooth connection
+    "fetch_status": _packet("fetch_status"),
+    "last_fetch": SensorEntityDescription(
+        key="last_fetch",
+        translation_key="last_fetch",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "last_fetch_reading": SensorEntityDescription(
+        key="last_fetch_reading",
+        translation_key="last_fetch_reading",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    "command_channel": _packet("command_channel"),
+    "gatt_manufacturer": _packet("gatt_manufacturer"),
+    "gatt_model": _packet("gatt_model"),
+    "gatt_serial": _packet("gatt_serial"),
+    "gatt_hardware_revision": _packet("gatt_hardware_revision"),
+    "gatt_firmware_revision": _packet("gatt_firmware_revision"),
+    "gatt_software_revision": _packet("gatt_software_revision"),
+    "gatt_device_name": _packet("gatt_device_name"),
 }
-
-
-def _device_key_to_bluetooth_entity_key(
-    device_key: DeviceKey,
-) -> PassiveBluetoothEntityKey:
-    """Convert a device key to an entity key."""
-    return PassiveBluetoothEntityKey(device_key.key, device_key.device_id)
-
-
-def sensor_update_to_bluetooth_data_update(
-    sensor_update: SensorUpdate,
-) -> PassiveBluetoothDataUpdate:
-    """Convert a sensor update to a bluetooth data update."""
-    # _LOGGER.debug("Enter Otodata sensor_update_to_bluetooth_data_update")
-    # _LOGGER.debug("Parsing Otodata BLE service_info data: %s", sensor_update.entity_values.items())
-    return PassiveBluetoothDataUpdate(
-        devices={
-            device_id: sensor_device_info_to_hass_device_info(device_info)
-            for device_id, device_info in sensor_update.devices.items()
-        },
-        entity_descriptions={
-            _device_key_to_bluetooth_entity_key(device_key): SENSOR_DESCRIPTIONS[
-                (description.device_class, description.native_unit_of_measurement)
-            ]
-            for device_key, description in sensor_update.entity_descriptions.items()
-            if description.device_class and description.native_unit_of_measurement
-        },
-        entity_data={
-            _device_key_to_bluetooth_entity_key(device_key): sensor_values.native_value
-            for device_key, sensor_values in sensor_update.entity_values.items()
-        },
-        entity_names={
-            _device_key_to_bluetooth_entity_key(device_key): sensor_values.name
-            for device_key, sensor_values in sensor_update.entity_values.items()
-        },
-    )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: config_entries.ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: OtodataConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the Otodata BLE sensors."""
-    coordinator: PassiveBluetoothProcessorCoordinator = hass.data[DOMAIN][
-        entry.entry_id
-    ]
-    processor = PassiveBluetoothDataProcessor(sensor_update_to_bluetooth_data_update)
+    """Set up Otodata sensors."""
+    coordinator = entry.runtime_data.coordinator
+    processor = entry.runtime_data.processor
     entry.async_on_unload(
         processor.async_add_entities_listener(
-            OtodataBluetoothSensorEntity, async_add_entities
+            OtodataSensorEntity, async_add_entities
         )
     )
-    entry.async_on_unload(coordinator.async_register_processor(processor))
+    entry.async_on_unload(
+        coordinator.async_register_processor(processor, SensorEntityDescription)
+    )
 
 
-class OtodataBluetoothSensorEntity(
+class OtodataSensorEntity(
     PassiveBluetoothProcessorEntity[
-        PassiveBluetoothDataProcessor[str | int | None, SensorUpdate]
-        #PassiveBluetoothDataProcessor[Optional[Union[float, int]]]
+        PassiveBluetoothDataProcessor[float | int | str | None, object]
     ],
     SensorEntity,
 ):
-    """Representation of a otodata ble sensor."""
+    """An Otodata sensor."""
 
     @property
-    def native_value(self) -> int | float | None:
-        """Return the native value."""
+    def native_value(self) -> float | int | str | None:
+        """Return the value."""
         return self.processor.entity_data.get(self.entity_key)
